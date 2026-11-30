@@ -2,7 +2,8 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.core import mail
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from .models import HealthCheck, HealthCheckResult, Incident, Service, Subscription
@@ -21,15 +22,23 @@ class MonitoringModelTests(TestCase):
         self.client.login(username="owner", password="password")
         response = self.client.post(
             reverse("service-create"),
-            {"name": "Web", "slug": "web", "description": "Frontend"},
+            {"name": "Web", "description": "Frontend"},
         )
         self.assertRedirects(response, reverse("status"))
         self.assertTrue(Service.objects.filter(slug="web", owner=self.owner).exists())
+        self.assertNotContains(
+            self.client.get(reverse("service-create")), 'name="slug"'
+        )
+
+    def test_service_slug_is_generated_and_unique(self):
+        service = Service.objects.create(name="API", owner=self.owner)
+
+        self.assertEqual(service.slug, "api-2")
 
     def test_regular_user_cannot_register_service(self):
         self.client.login(username="user", password="password")
         response = self.client.post(
-            reverse("service-create"), {"name": "Web", "slug": "web"}
+            reverse("service-create"), {"name": "Web"}
         )
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Service.objects.filter(slug="web").exists())
@@ -57,7 +66,7 @@ class MonitoringModelTests(TestCase):
 
         response = self.client.post(
             reverse("service-create"),
-            {"name": "Web", "slug": "web", "description": "Frontend"},
+            {"name": "Web", "description": "Frontend"},
         )
         self.assertRedirects(response, reverse("status"))
         self.assertTrue(Service.objects.filter(slug="web", owner=new_owner).exists())
@@ -215,6 +224,43 @@ class MonitoringModelTests(TestCase):
         )
         self.assertEqual(health_check.results.count(), 2)
         self.assertTrue(health_check.results.first().error_message)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    @patch("monitoring.models.urllib.request.urlopen")
+    def test_status_transition_emails_subscribers_with_failure_reason(self, urlopen):
+        urlopen.side_effect = TimeoutError("health check timed out")
+        subscriber = User.objects.create_user(
+            username="subscriber",
+            password="password",
+            email="subscriber@example.com",
+        )
+        User.objects.create_user(
+            username="not-subscribed",
+            password="password",
+            email="not-subscribed@example.com",
+        )
+        Subscription.objects.create(user=subscriber, service=self.service)
+        HealthCheck.objects.create(
+            service=self.service,
+            url="https://api.example.com/health",
+            failure_threshold=2,
+        )
+        health_check = self.service.health_check
+
+        health_check.run()
+
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ["subscriber@example.com"])
+        self.assertIn("degraded", mail.outbox[0].subject)
+        self.assertIn("health check timed out", mail.outbox[0].body)
+
+        health_check.run()
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertIn("unavailable", mail.outbox[1].subject)
+        self.assertIn("health check timed out", mail.outbox[1].body)
+
+        health_check.run()
+        self.assertEqual(len(mail.outbox), 2)
 
     def test_service_owner_cannot_run_another_owners_health_check(self):
         other_owner = User.objects.create_user(

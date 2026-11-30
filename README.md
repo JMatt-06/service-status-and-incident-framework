@@ -21,6 +21,15 @@ Open `http://127.0.0.1:8000/` for the public status page and `/admin/` for admin
 Create a user in the Django admin, add that user to the automatically-created `Service Owners`
 group, and assign ownership when registering services. Service owners can register services,
 configure health-check settings, and manage incidents; authenticated regular users can subscribe.
+Service history URL slugs are generated automatically from service names.
+Subscribers with an email address receive an email when a health check changes a service to
+degraded or unavailable. The notification includes the health-check failure reason and is sent
+once per status transition.
+
+For local development, email is written to the console. To deliver email through an SMTP server,
+configure `EMAIL_BACKEND` as `django.core.mail.backends.smtp.EmailBackend` and set `EMAIL_HOST`,
+`EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, and `DEFAULT_FROM_EMAIL`
+in the environment.
 
 Run the automated tests with:
 

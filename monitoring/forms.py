@@ -29,7 +29,7 @@ class AccountCreationForm(UserCreationForm):
 class ServiceForm(forms.ModelForm):
     class Meta:
         model = Service
-        fields: ClassVar[list[str]] = ["name", "slug", "description"]
+        fields: ClassVar[list[str]] = ["name", "description"]
 
 
 class HealthCheckForm(forms.ModelForm):

@@ -5,7 +5,9 @@ from typing import ClassVar
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
 from django.db import models
+from django.utils.text import slugify
 from django.utils import timezone
 
 
@@ -35,7 +37,23 @@ class Service(models.Model):
     def __str__(self):
         return self.name
 
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base_slug = slugify(self.name) or "service"
+            self.slug = base_slug
+            suffix = 2
+            while (
+                type(self)
+                .objects.filter(slug=self.slug)
+                .exclude(pk=self.pk)
+                .exists()
+            ):
+                self.slug = f"{base_slug}-{suffix}"
+                suffix += 1
+        super().save(*args, **kwargs)
+
     def update_status_from_health_check(self, result):
+        previous_status = self.status
         if result.succeeded:
             self.status = self.Status.OPERATIONAL
             active_health_check_incidents = self.incidents.filter(
@@ -94,6 +112,26 @@ class Service(models.Model):
                 )
                 incident.affected_services.add(self)
         self.save(update_fields=["status", "updated_at"])
+        if (
+            self.status != previous_status
+            and self.status in {self.Status.DEGRADED, self.Status.UNAVAILABLE}
+        ):
+            recipients = list(
+                self.subscriptions.exclude(user__email="")
+                .values_list("user__email", flat=True)
+                .distinct()
+            )
+            if recipients:
+                reason = result.error_message or "Health check failed"
+                send_mail(
+                    subject=f"{self.name} is {self.get_status_display().lower()}",
+                    message=(
+                        f"{self.name} has become {self.get_status_display().lower()}.\n\n"
+                        f"Reason: {reason}"
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=recipients,
+                )
 
 
 class HealthCheck(models.Model):

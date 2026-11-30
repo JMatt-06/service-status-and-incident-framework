@@ -8,7 +8,7 @@ from .models import HealthCheck, HealthCheckResult, Incident, Service, Subscript
 @admin.register(Service)
 class ServiceAdmin(admin.ModelAdmin):
     list_display: ClassVar[list[str]] = ["name", "owner", "status", "created_at"]
-    prepopulated_fields: ClassVar[dict[str, tuple[str, ...]]] = {"slug": ("name",)}
+    exclude: ClassVar[tuple[str, ...]] = ("slug",)
 
 
 @admin.register(HealthCheck)
