@@ -17,10 +17,27 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
+The app starts its automated health-check scheduler with the web application. It runs
+enabled checks when their configured interval has elapsed and polls every 30 seconds.
+To change the polling frequency, set `HEALTH_CHECK_POLL_INTERVAL` in Django settings.
+For a manual one-off run of currently due checks, use:
+
+```bash
+python manage.py run_health_checks --once
+```
+
 Open `http://127.0.0.1:8000/` for the public status page and `/admin/` for administration.
 Create a user in the Django admin, add that user to the automatically-created `Service Owners`
 group, and assign ownership when registering services. Service owners can register services,
 configure health-check settings, and manage incidents; authenticated regular users can subscribe.
+On the status page, a service owner can toggle **Automatic scheduled checks** for each configured
+service. Enabled checks run at their configured interval; failed checks move a service from
+degraded to unavailable once its failure threshold is reached, and a successful check restores it
+to operational. Owners can also select **Run health check now** to run a check immediately,
+even when scheduled checks are off.
+Subscribers who choose **Subscribe to updates** will see an in-app notification when a check
+changes their service to degraded or unavailable.
+Service slugs are generated from service names, so they do not need to be entered during registration.
 
 Run the automated tests with:
 

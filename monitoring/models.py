@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 
@@ -34,6 +34,38 @@ class Service(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        status_is_saved = update_fields is None or "status" in update_fields
+        with transaction.atomic():
+            previous_status = None
+            if self.pk is not None and status_is_saved:
+                previous_status = (
+                    type(self)
+                    .objects.filter(pk=self.pk)
+                    .values_list("status", flat=True)
+                    .first()
+                )
+            super().save(*args, **kwargs)
+            if (
+                previous_status is not None
+                and previous_status != self.status
+                and self.status in (self.Status.DEGRADED, self.Status.UNAVAILABLE)
+            ):
+                subscriber_ids = Subscription.objects.filter(
+                    service_id=self.pk
+                ).values_list("user_id", flat=True)
+                ServiceNotification.objects.bulk_create(
+                    [
+                        ServiceNotification(
+                            user_id=user_id,
+                            service_id=self.pk,
+                            status=self.status,
+                        )
+                        for user_id in subscriber_ids
+                    ]
+                )
 
     def update_status_from_health_check(self, result):
         if result.succeeded:
@@ -106,6 +138,7 @@ class HealthCheck(models.Model):
     failure_threshold = models.PositiveIntegerField(default=3)
     enabled = models.BooleanField(default=True)
     last_run_at = models.DateTimeField(null=True, blank=True)
+    run_lock_expires_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     def __str__(self):
         return f"Health check for {self.service}"
@@ -288,3 +321,19 @@ class Subscription(models.Model):
                 fields=["user", "service"], name="unique_user_service_subscription"
             )
         ]
+
+
+class ServiceNotification(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="service_notifications",
+    )
+    service = models.ForeignKey(
+        Service, on_delete=models.CASCADE, related_name="notifications"
+    )
+    status = models.CharField(max_length=20, choices=Service.Status.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering: ClassVar[list[str]] = ["-created_at"]

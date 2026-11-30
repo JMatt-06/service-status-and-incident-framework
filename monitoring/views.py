@@ -4,9 +4,16 @@ from django.contrib.auth.models import Group
 from django.db.models import Prefetch
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
 
 from .forms import AccountCreationForm, HealthCheckForm, IncidentForm, ServiceForm
-from .models import HealthCheckResult, Incident, Service, Subscription
+from .models import (
+    HealthCheckResult,
+    Incident,
+    Service,
+    ServiceNotification,
+    Subscription,
+)
 from .permissions import can_manage_service, is_service_owner
 
 
@@ -41,6 +48,13 @@ def status_page(request):
             "can_register_service": is_service_owner(request.user),
             "can_manage_incidents": is_service_owner(request.user),
             "subscribed_service_ids": subscribed_service_ids,
+            "notifications": (
+                ServiceNotification.objects.filter(user=request.user).select_related(
+                    "service"
+                )[:20]
+                if request.user.is_authenticated
+                else []
+            ),
         },
     )
 
@@ -125,12 +139,26 @@ def health_check_configure(request, service_id):
 
 @login_required
 @user_passes_test(is_service_owner)
+@require_POST
+def health_check_toggle(request, service_id):
+    service = get_object_or_404(Service, pk=service_id)
+    if not can_manage_service(request.user, service):
+        return HttpResponseForbidden("You do not own this service.")
+    health_check = getattr(service, "health_check", None)
+    if health_check is None:
+        return HttpResponseForbidden("Configure a health check first.")
+    health_check.enabled = not health_check.enabled
+    health_check.save(update_fields=["enabled"])
+    return redirect("status")
+
+
+@login_required
+@user_passes_test(is_service_owner)
+@require_POST
 def health_check_run(request, service_id):
     service = get_object_or_404(Service, pk=service_id)
     if not can_manage_service(request.user, service):
         return HttpResponseForbidden("You do not own this service.")
-    if request.method != "POST":
-        return HttpResponseForbidden("Health checks must be run with POST.")
     health_check = getattr(service, "health_check", None)
     if health_check is None:
         return HttpResponseForbidden("Configure a health check first.")
@@ -201,4 +229,14 @@ def subscribe(request, service_id):
 @login_required
 def unsubscribe(request, service_id):
     Subscription.objects.filter(user=request.user, service_id=service_id).delete()
+    return redirect("status")
+
+
+@login_required
+@require_POST
+def notification_delete(request, notification_id):
+    notification = get_object_or_404(
+        ServiceNotification, pk=notification_id, user=request.user
+    )
+    notification.delete()
     return redirect("status")
