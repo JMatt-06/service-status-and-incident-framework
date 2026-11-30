@@ -7,8 +7,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.mail import send_mail
 from django.db import models
-from django.utils.text import slugify
 from django.utils import timezone
+from django.utils.text import slugify
 
 
 class Service(models.Model):
@@ -43,10 +43,7 @@ class Service(models.Model):
             self.slug = base_slug
             suffix = 2
             while (
-                type(self)
-                .objects.filter(slug=self.slug)
-                .exclude(pk=self.pk)
-                .exists()
+                type(self).objects.filter(slug=self.slug).exclude(pk=self.pk).exists()
             ):
                 self.slug = f"{base_slug}-{suffix}"
                 suffix += 1
@@ -112,10 +109,10 @@ class Service(models.Model):
                 )
                 incident.affected_services.add(self)
         self.save(update_fields=["status", "updated_at"])
-        if (
-            self.status != previous_status
-            and self.status in {self.Status.DEGRADED, self.Status.UNAVAILABLE}
-        ):
+        if self.status != previous_status and self.status in {
+            self.Status.DEGRADED,
+            self.Status.UNAVAILABLE,
+        }:
             recipients = list(
                 self.subscriptions.exclude(user__email="")
                 .values_list("user__email", flat=True)

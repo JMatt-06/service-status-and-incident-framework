@@ -1,8 +1,8 @@
 from unittest.mock import patch
 
 from django.contrib.auth.models import Group, User
-from django.core.exceptions import ValidationError
 from django.core import mail
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -37,9 +37,7 @@ class MonitoringModelTests(TestCase):
 
     def test_regular_user_cannot_register_service(self):
         self.client.login(username="user", password="password")
-        response = self.client.post(
-            reverse("service-create"), {"name": "Web"}
-        )
+        response = self.client.post(reverse("service-create"), {"name": "Web"})
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Service.objects.filter(slug="web").exists())
 
