@@ -35,7 +35,7 @@ class ServiceForm(forms.ModelForm):
         suffix = 2
         while Service.objects.filter(slug=slug).exclude(pk=service.pk).exists():
             suffix_text = f"-{suffix}"
-            slug = f"{base_slug[:50 - len(suffix_text)].rstrip('-')}{suffix_text}"
+            slug = f"{base_slug[: 50 - len(suffix_text)].rstrip('-')}{suffix_text}"
             suffix += 1
         service.slug = slug
 

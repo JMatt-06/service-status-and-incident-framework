@@ -20,9 +20,7 @@ _scheduler_lock = threading.Lock()
 
 def run_due_health_checks():
     now = timezone.now()
-    health_checks = HealthCheck.objects.filter(enabled=True).select_related(
-        "service"
-    )
+    health_checks = HealthCheck.objects.filter(enabled=True).select_related("service")
     results = []
     for health_check in health_checks:
         if (
@@ -33,17 +31,14 @@ def run_due_health_checks():
         ):
             continue
 
-        lock_expires_at = now + timedelta(
-            seconds=health_check.timeout_seconds + 60
-        )
+        lock_expires_at = now + timedelta(seconds=health_check.timeout_seconds + 60)
         claim = HealthCheck.objects.filter(pk=health_check.pk, enabled=True)
         if health_check.last_run_at is None:
             claim = claim.filter(last_run_at__isnull=True)
         else:
             claim = claim.filter(last_run_at=health_check.last_run_at)
         claim = claim.filter(
-            Q(run_lock_expires_at__isnull=True)
-            | Q(run_lock_expires_at__lte=now)
+            Q(run_lock_expires_at__isnull=True) | Q(run_lock_expires_at__lte=now)
         )
         if not claim.update(run_lock_expires_at=lock_expires_at):
             continue
@@ -84,9 +79,7 @@ def _should_start_scheduler():
     if "pytest" in sys.modules:
         return False
     if "runserver" in sys.argv:
-        return (
-            "--noreload" in sys.argv or os.environ.get("RUN_MAIN") == "true"
-        )
+        return "--noreload" in sys.argv or os.environ.get("RUN_MAIN") == "true"
     return Path(sys.argv[0]).name not in {"manage.py", "django-admin"}
 
 

@@ -41,15 +41,11 @@ class MonitoringModelTests(TestCase):
             {"name": "Web", "description": "Frontend duplicate"},
         )
         self.assertRedirects(response, reverse("status"))
-        self.assertTrue(
-            Service.objects.filter(slug="web-2", owner=self.owner).exists()
-        )
+        self.assertTrue(Service.objects.filter(slug="web-2", owner=self.owner).exists())
 
     def test_regular_user_cannot_register_service(self):
         self.client.login(username="user", password="password")
-        response = self.client.post(
-            reverse("service-create"), {"name": "Web"}
-        )
+        response = self.client.post(reverse("service-create"), {"name": "Web"})
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Service.objects.filter(slug="web").exists())
 
@@ -173,7 +169,9 @@ class MonitoringModelTests(TestCase):
         self.client.force_login(self.owner)
 
         status_response = self.client.get(reverse("status"))
-        self.assertContains(status_response, "Automatic scheduled checks: <strong>On</strong>")
+        self.assertContains(
+            status_response, "Automatic scheduled checks: <strong>On</strong>"
+        )
         self.assertContains(status_response, 'aria-checked="true"')
 
         toggle_url = reverse("health-check-toggle", args=[self.service.id])
@@ -218,11 +216,11 @@ class MonitoringModelTests(TestCase):
 
         status_response = self.client.get(reverse("status"))
         self.assertContains(status_response, "Run health check now")
-        self.assertContains(status_response, "Automatic scheduled checks: <strong>Off</strong>")
-
-        result = self.client.post(
-            reverse("health-check-run", args=[self.service.id])
+        self.assertContains(
+            status_response, "Automatic scheduled checks: <strong>Off</strong>"
         )
+
+        result = self.client.post(reverse("health-check-run", args=[self.service.id]))
 
         self.assertRedirects(result, reverse("status"))
         check_result = HealthCheckResult.objects.get(health_check=health_check)
@@ -404,7 +402,9 @@ class MonitoringModelTests(TestCase):
         )
 
         self.assertRedirects(response, reverse("status"))
-        self.assertFalse(ServiceNotification.objects.filter(pk=notification.id).exists())
+        self.assertFalse(
+            ServiceNotification.objects.filter(pk=notification.id).exists()
+        )
         self.assertTrue(
             ServiceNotification.objects.filter(
                 pk=another_users_notification.id

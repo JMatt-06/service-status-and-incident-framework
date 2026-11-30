@@ -41,9 +41,12 @@ class Service(models.Model):
         with transaction.atomic():
             previous_status = None
             if self.pk is not None and status_is_saved:
-                previous_status = type(self).objects.filter(pk=self.pk).values_list(
-                    "status", flat=True
-                ).first()
+                previous_status = (
+                    type(self)
+                    .objects.filter(pk=self.pk)
+                    .values_list("status", flat=True)
+                    .first()
+                )
             super().save(*args, **kwargs)
             if (
                 previous_status is not None

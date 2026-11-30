@@ -49,8 +49,9 @@ def status_page(request):
             "can_manage_incidents": is_service_owner(request.user),
             "subscribed_service_ids": subscribed_service_ids,
             "notifications": (
-                ServiceNotification.objects.filter(user=request.user)
-                .select_related("service")[:20]
+                ServiceNotification.objects.filter(user=request.user).select_related(
+                    "service"
+                )[:20]
                 if request.user.is_authenticated
                 else []
             ),
