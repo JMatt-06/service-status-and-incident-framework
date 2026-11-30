@@ -70,9 +70,21 @@
                     <div class="card-actions">
                         <a class="text-link" href="{% url 'health-check-configure' service.id %}">Configure health check</a>
                     {% if service.health_check %}
-                        <form method="post" action="{% url 'health-check-run' service.id %}">
+                            <form method="post" action="{% url 'health-check-run' service.id %}">
+                                {% csrf_token %}
+                                <button class="button" type="submit">Run health check now</button>
+                            </form>
+                            <form class="health-check-toggle" method="post" action="{% url 'health-check-toggle' service.id %}">
                             {% csrf_token %}
-                            <button class="button" type="submit">Run check</button>
+                                <button
+                                    class="health-check-switch{% if service.health_check.enabled %} is-enabled{% endif %}"
+                                    type="submit"
+                                    role="switch"
+                                    aria-checked="{{ service.health_check.enabled|yesno:'true,false' }}"
+                                >
+                                    <span class="switch-track" aria-hidden="true"><span></span></span>
+                                    <span>Automatic scheduled checks: <strong>{% if service.health_check.enabled %}On{% else %}Off{% endif %}</strong></span>
+                                </button>
                         </form>
                     {% endif %}
                     </div>
@@ -97,6 +109,27 @@
         </section>
         {% if can_register_service %}
             <a class="management-link" href="{% url 'service-create' %}">Register a service</a>
+        {% endif %}
+        {% if user.is_authenticated %}
+            <section class="incidents" aria-labelledby="notifications-heading">
+                <div class="section-heading">
+                    <h2 id="notifications-heading">Your notifications</h2>
+                </div>
+                <div class="incident-list">
+                    {% for notification in notifications %}
+                        <article>
+                            <h3>{{ notification.service.name }} is {{ notification.get_status_display }}</h3>
+                            <p>{{ notification.created_at }}</p>
+                            <form method="post" action="{% url 'notification-delete' notification.id %}">
+                                {% csrf_token %}
+                                <button class="text-link" type="submit">Delete notification</button>
+                            </form>
+                        </article>
+                    {% empty %}
+                        <p>No service notifications yet.</p>
+                    {% endfor %}
+                </div>
+            </section>
         {% endif %}
         <section class="incidents" aria-labelledby="incidents-heading">
             <div class="section-heading">

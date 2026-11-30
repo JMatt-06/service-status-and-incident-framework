@@ -1,11 +1,22 @@
+from datetime import timedelta
+from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
-from .models import HealthCheck, HealthCheckResult, Incident, Service, Subscription
+from .models import (
+    HealthCheck,
+    HealthCheckResult,
+    Incident,
+    Service,
+    ServiceNotification,
+    Subscription,
+)
 
 
 class MonitoringModelTests(TestCase):
@@ -21,15 +32,23 @@ class MonitoringModelTests(TestCase):
         self.client.login(username="owner", password="password")
         response = self.client.post(
             reverse("service-create"),
-            {"name": "Web", "slug": "web", "description": "Frontend"},
+            {"name": "Web", "description": "Frontend"},
         )
         self.assertRedirects(response, reverse("status"))
         self.assertTrue(Service.objects.filter(slug="web", owner=self.owner).exists())
+        response = self.client.post(
+            reverse("service-create"),
+            {"name": "Web", "description": "Frontend duplicate"},
+        )
+        self.assertRedirects(response, reverse("status"))
+        self.assertTrue(
+            Service.objects.filter(slug="web-2", owner=self.owner).exists()
+        )
 
     def test_regular_user_cannot_register_service(self):
         self.client.login(username="user", password="password")
         response = self.client.post(
-            reverse("service-create"), {"name": "Web", "slug": "web"}
+            reverse("service-create"), {"name": "Web"}
         )
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Service.objects.filter(slug="web").exists())
@@ -57,7 +76,7 @@ class MonitoringModelTests(TestCase):
 
         response = self.client.post(
             reverse("service-create"),
-            {"name": "Web", "slug": "web", "description": "Frontend"},
+            {"name": "Web", "description": "Frontend"},
         )
         self.assertRedirects(response, reverse("status"))
         self.assertTrue(Service.objects.filter(slug="web", owner=new_owner).exists())
@@ -137,29 +156,81 @@ class MonitoringModelTests(TestCase):
         self.assertFalse(HealthCheck.objects.filter(service=other_service).exists())
 
     @patch("monitoring.models.urllib.request.urlopen")
-    def test_owner_can_run_health_check_and_update_status(self, urlopen):
+    def test_owner_can_toggle_scheduled_health_checks_and_track_status(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.status = 200
+        urlopen.side_effect = [
+            TimeoutError("health check timed out"),
+            TimeoutError("health check timed out"),
+            urlopen.return_value,
+        ]
+        health_check = HealthCheck.objects.create(
+            service=self.service,
+            url="https://api.example.com/health",
+            interval_seconds=1,
+            failure_threshold=2,
+        )
+        self.client.force_login(self.owner)
+
+        status_response = self.client.get(reverse("status"))
+        self.assertContains(status_response, "Automatic scheduled checks: <strong>On</strong>")
+        self.assertContains(status_response, 'aria-checked="true"')
+
+        toggle_url = reverse("health-check-toggle", args=[self.service.id])
+        toggle_response = self.client.post(toggle_url)
+        self.assertRedirects(toggle_response, reverse("status"))
+        health_check.refresh_from_db()
+        self.assertFalse(health_check.enabled)
+
+        call_command("run_health_checks", once=True, stdout=StringIO())
+        self.assertEqual(HealthCheckResult.objects.count(), 0)
+        urlopen.assert_not_called()
+
+        toggle_response = self.client.post(toggle_url)
+        self.assertRedirects(toggle_response, reverse("status"))
+        health_check.refresh_from_db()
+        self.assertTrue(health_check.enabled)
+
+        for expected_status in (
+            Service.Status.DEGRADED,
+            Service.Status.UNAVAILABLE,
+            Service.Status.OPERATIONAL,
+        ):
+            call_command("run_health_checks", once=True, stdout=StringIO())
+            self.service.refresh_from_db()
+            self.assertEqual(self.service.status, expected_status)
+            health_check.refresh_from_db()
+            health_check.last_run_at = timezone.now() - timedelta(seconds=2)
+            health_check.save(update_fields=["last_run_at"])
+
+        self.assertEqual(health_check.results.count(), 3)
+
+    @patch("monitoring.models.urllib.request.urlopen")
+    def test_owner_can_run_manual_check_when_scheduled_checks_are_off(self, urlopen):
         response = urlopen.return_value.__enter__.return_value
         response.status = 200
         health_check = HealthCheck.objects.create(
             service=self.service,
             url="https://api.example.com/health",
-            failure_threshold=2,
+            enabled=False,
         )
+        self.client.force_login(self.owner)
 
-        self.client.login(username="owner", password="password")
-        request_time = health_check.last_run_at
-        result = self.client.post(reverse("health-check-run", args=[self.service.id]))
+        status_response = self.client.get(reverse("status"))
+        self.assertContains(status_response, "Run health check now")
+        self.assertContains(status_response, "Automatic scheduled checks: <strong>Off</strong>")
+
+        result = self.client.post(
+            reverse("health-check-run", args=[self.service.id])
+        )
 
         self.assertRedirects(result, reverse("status"))
-        stored_result = HealthCheckResult.objects.get(health_check=health_check)
-        self.assertTrue(stored_result.succeeded)
-        self.assertIsNotNone(stored_result.checked_at)
-        self.assertNotEqual(stored_result.checked_at, request_time)
-        self.assertEqual(
-            HealthCheck.objects.get(pk=health_check.pk).last_run_at,
-            stored_result.checked_at,
-        )
-        self.assertEqual(Service.objects.get(pk=self.service.pk).status, "operational")
+        check_result = HealthCheckResult.objects.get(health_check=health_check)
+        self.assertTrue(check_result.succeeded)
+        health_check.refresh_from_db()
+        self.assertFalse(health_check.enabled)
+        self.service.refresh_from_db()
+        self.assertEqual(self.service.status, Service.Status.OPERATIONAL)
 
     @patch("monitoring.models.urllib.request.urlopen")
     def test_status_page_and_health_history_display_check_results(self, urlopen):
@@ -171,7 +242,7 @@ class MonitoringModelTests(TestCase):
         )
         self.client.force_login(self.owner)
 
-        self.client.post(reverse("health-check-run", args=[self.service.id]))
+        call_command("run_health_checks", once=True, stdout=StringIO())
 
         status_response = self.client.get(reverse("status"))
         self.assertContains(status_response, "Latest check:")
@@ -203,20 +274,163 @@ class MonitoringModelTests(TestCase):
             url="https://api.example.com/health",
             failure_threshold=2,
         )
-        self.client.login(username="owner", password="password")
-
-        self.client.post(reverse("health-check-run", args=[self.service.id]))
+        health_check.run()
         self.assertEqual(
             Service.objects.get(pk=self.service.pk).status, Service.Status.DEGRADED
         )
-        self.client.post(reverse("health-check-run", args=[self.service.id]))
+        health_check.run()
         self.assertEqual(
             Service.objects.get(pk=self.service.pk).status, Service.Status.UNAVAILABLE
         )
         self.assertEqual(health_check.results.count(), 2)
         self.assertTrue(health_check.results.first().error_message)
 
-    def test_service_owner_cannot_run_another_owners_health_check(self):
+    @patch("monitoring.models.urllib.request.urlopen")
+    def test_automated_health_check_command_runs_enabled_due_checks(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.status = 200
+        due_check = HealthCheck.objects.create(
+            service=self.service,
+            url="https://api.example.com/health",
+        )
+        disabled_service = Service.objects.create(
+            name="Disabled API", slug="disabled-api", owner=self.owner
+        )
+        HealthCheck.objects.create(
+            service=disabled_service,
+            url="https://disabled.example.com/health",
+            enabled=False,
+        )
+        not_due_service = Service.objects.create(
+            name="Not Due API", slug="not-due-api", owner=self.owner
+        )
+        not_due_check = HealthCheck.objects.create(
+            service=not_due_service,
+            url="https://not-due.example.com/health",
+            last_run_at=timezone.now() - timedelta(seconds=30),
+            interval_seconds=300,
+        )
+
+        call_command("run_health_checks", once=True, stdout=StringIO())
+
+        self.assertEqual(HealthCheckResult.objects.count(), 1)
+        stored_due_check = HealthCheck.objects.get(pk=due_check.pk)
+        self.assertIsNotNone(stored_due_check.last_run_at)
+        self.assertIsNone(stored_due_check.run_lock_expires_at)
+        self.assertEqual(
+            HealthCheck.objects.get(pk=not_due_check.pk).last_run_at,
+            not_due_check.last_run_at,
+        )
+        urlopen.assert_called_once_with("https://api.example.com/health", timeout=10)
+
+    @patch("monitoring.models.urllib.request.urlopen")
+    def test_automated_unavailable_check_appears_in_subscriber_notifications(
+        self, urlopen
+    ):
+        urlopen.side_effect = TimeoutError("health check timed out")
+        subscriber = User.objects.create_user(
+            username="health-check-subscriber", password="password"
+        )
+        Subscription.objects.create(user=subscriber, service=self.service)
+        HealthCheck.objects.create(
+            service=self.service,
+            url="https://api.example.com/health",
+            failure_threshold=1,
+        )
+
+        call_command(
+            "run_health_checks",
+            once=True,
+            stdout=StringIO(),
+            stderr=StringIO(),
+        )
+
+        self.assertTrue(
+            ServiceNotification.objects.filter(
+                user=subscriber,
+                service=self.service,
+                status=Service.Status.UNAVAILABLE,
+            ).exists()
+        )
+        self.client.force_login(subscriber)
+        response = self.client.get(reverse("status"))
+        self.assertContains(response, "API is Unavailable")
+
+    @patch("monitoring.models.urllib.request.urlopen")
+    def test_subscribers_are_notified_on_degraded_and_unavailable_transitions(
+        self, urlopen
+    ):
+        urlopen.side_effect = TimeoutError("health check timed out")
+        subscriber = User.objects.create_user(
+            username="subscriber", password="password"
+        )
+        Subscription.objects.create(user=subscriber, service=self.service)
+        health_check = HealthCheck.objects.create(
+            service=self.service,
+            url="https://api.example.com/health",
+            failure_threshold=2,
+        )
+
+        health_check.run()
+        health_check.run()
+        health_check.run()
+
+        notifications = ServiceNotification.objects.filter(user=subscriber)
+        self.assertEqual(
+            list(notifications.values_list("status", flat=True)),
+            [Service.Status.UNAVAILABLE, Service.Status.DEGRADED],
+        )
+        self.client.force_login(subscriber)
+        response = self.client.get(reverse("status"))
+        self.assertContains(response, "Your notifications")
+        self.assertContains(response, "API is Unavailable")
+        self.assertContains(response, "API is Degraded")
+
+    def test_subscriber_can_delete_only_their_own_notifications(self):
+        notification = ServiceNotification.objects.create(
+            user=self.regular_user,
+            service=self.service,
+            status=Service.Status.DEGRADED,
+        )
+        another_users_notification = ServiceNotification.objects.create(
+            user=self.owner,
+            service=self.service,
+            status=Service.Status.UNAVAILABLE,
+        )
+        self.client.force_login(self.regular_user)
+
+        response = self.client.post(
+            reverse("notification-delete", args=[notification.id])
+        )
+
+        self.assertRedirects(response, reverse("status"))
+        self.assertFalse(ServiceNotification.objects.filter(pk=notification.id).exists())
+        self.assertTrue(
+            ServiceNotification.objects.filter(
+                pk=another_users_notification.id
+            ).exists()
+        )
+        forbidden_response = self.client.post(
+            reverse("notification-delete", args=[another_users_notification.id])
+        )
+        self.assertEqual(forbidden_response.status_code, 404)
+
+    def test_notification_cannot_be_deleted_with_get(self):
+        notification = ServiceNotification.objects.create(
+            user=self.regular_user,
+            service=self.service,
+            status=Service.Status.DEGRADED,
+        )
+        self.client.force_login(self.regular_user)
+
+        response = self.client.get(
+            reverse("notification-delete", args=[notification.id])
+        )
+
+        self.assertEqual(response.status_code, 405)
+        self.assertTrue(ServiceNotification.objects.filter(pk=notification.id).exists())
+
+    def test_service_owner_cannot_toggle_another_owners_health_check(self):
         other_owner = User.objects.create_user(
             username="other-owner", password="password"
         )
@@ -229,7 +443,7 @@ class MonitoringModelTests(TestCase):
 
         self.client.login(username="owner", password="password")
         response = self.client.post(
-            reverse("health-check-run", args=[other_service.id])
+            reverse("health-check-toggle", args=[other_service.id])
         )
 
         self.assertEqual(response.status_code, 403)

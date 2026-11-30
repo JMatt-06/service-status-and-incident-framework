@@ -81,6 +81,13 @@ h1 { font-family: Georgia, serif; font-size: clamp(2.4rem, 5vw, 4.5rem); letter-
 .card-actions { align-items: center; display: flex; gap: 14px; margin-top: 18px; }
 .button { background: var(--blue); border: 0; border-radius: 5px; color: #fff; cursor: pointer; font: inherit; font-size: .86rem; padding: 9px 13px; }
 .button:hover { background: #125da5; }
+.health-check-toggle { margin: 0; }
+.health-check-switch { align-items: center; background: transparent; border: 0; color: var(--ink); cursor: pointer; display: inline-flex; font: inherit; font-size: .86rem; gap: 9px; padding: 4px 0; text-align: left; }
+.health-check-switch:focus-visible { border-radius: 4px; outline: 3px solid var(--blue-soft); outline-offset: 3px; }
+.switch-track { background: #829ab1; border-radius: 999px; display: inline-flex; flex: 0 0 36px; height: 20px; padding: 2px; transition: background .15s ease; width: 36px; }
+.switch-track span { background: #fff; border-radius: 50%; height: 16px; transition: transform .15s ease; width: 16px; }
+.health-check-switch.is-enabled .switch-track { background: var(--green); }
+.health-check-switch.is-enabled .switch-track span { transform: translateX(16px); }
 .text-link { font-size: .86rem; }
 .empty-state, .incident-list { background: var(--panel); border: 1px dashed var(--line); border-radius: 7px; padding: 28px; }
 .empty-state { color: var(--muted); }

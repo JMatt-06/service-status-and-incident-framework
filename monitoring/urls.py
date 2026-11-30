@@ -18,6 +18,11 @@ urlpatterns = [
         name="health-check-configure",
     ),
     path(
+        "services/<int:service_id>/health-check/toggle/",
+        views.health_check_toggle,
+        name="health-check-toggle",
+    ),
+    path(
         "services/<int:service_id>/health-check/run/",
         views.health_check_run,
         name="health-check-run",
@@ -31,5 +36,10 @@ urlpatterns = [
     path("services/<int:service_id>/subscribe/", views.subscribe, name="subscribe"),
     path(
         "services/<int:service_id>/unsubscribe/", views.unsubscribe, name="unsubscribe"
+    ),
+    path(
+        "notifications/<int:notification_id>/delete/",
+        views.notification_delete,
+        name="notification-delete",
     ),
 ]

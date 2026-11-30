@@ -4,6 +4,7 @@ from django import forms
 from django.contrib.auth.forms import UserCreationForm
 from django.contrib.auth.models import User
 from django.db import models
+from django.utils.text import slugify
 
 from .models import HealthCheck, Incident, Service
 
@@ -27,9 +28,25 @@ class AccountCreationForm(UserCreationForm):
 
 
 class ServiceForm(forms.ModelForm):
+    def save(self, commit=True):
+        service = super().save(commit=False)
+        base_slug = slugify(service.name)[:50].rstrip("-") or "service"
+        slug = base_slug
+        suffix = 2
+        while Service.objects.filter(slug=slug).exclude(pk=service.pk).exists():
+            suffix_text = f"-{suffix}"
+            slug = f"{base_slug[:50 - len(suffix_text)].rstrip('-')}{suffix_text}"
+            suffix += 1
+        service.slug = slug
+
+        if commit:
+            service.save()
+            self.save_m2m()
+        return service
+
     class Meta:
         model = Service
-        fields: ClassVar[list[str]] = ["name", "slug", "description"]
+        fields: ClassVar[list[str]] = ["name", "description"]
 
 
 class HealthCheckForm(forms.ModelForm):
